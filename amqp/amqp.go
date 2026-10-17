@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log"
 	"sync"
-	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/zaidfadhil/cerra"
@@ -37,7 +36,6 @@ type amqpBackend struct {
 
 func New(options Options) *amqpBackend {
 	b := &amqpBackend{
-		tasks:   make(chan amqp.Delivery),
 		stop:    make(chan struct{}),
 		options: defaultOptions(options),
 	}
@@ -105,27 +103,21 @@ func (b *amqpBackend) Dequeue() (*cerra.Task, error) {
 		return nil, cerra.ErrInActiveQueue
 	}
 
-	times := 0
-loop:
-	for {
-		select {
-		case task, ok := <-b.tasks:
-			if !ok {
-				return nil, cerra.ErrInActiveQueue
-			}
-			var data cerra.Task
-			_ = json.Unmarshal(task.Body, &data)
-			_ = task.Ack(false)
-			return &data, nil
-		case <-time.After(500 * time.Millisecond):
-			if times == 5 {
-				break loop
-			}
-			times += 1
+	select {
+	case task, ok := <-b.tasks:
+		if !ok {
+			return nil, cerra.ErrInActiveQueue
 		}
+		var data cerra.Task
+		if err := json.Unmarshal(task.Body, &data); err != nil {
+			_ = task.Nack(false, false)
+			return nil, err
+		}
+		_ = task.Ack(false)
+		return &data, nil
+	case <-b.stop:
+		return nil, cerra.ErrInActiveQueue
 	}
-
-	return nil, cerra.ErrEmtpyQueue
 }
 
 func (b *amqpBackend) Close() (err error) {
@@ -144,7 +136,8 @@ func (b *amqpBackend) Close() (err error) {
 
 func (b *amqpBackend) consumer() (err error) {
 	b.startSync.Do(func() {
-		qName, err := b.bind()
+		var qName string
+		qName, err = b.bind()
 		if err != nil {
 			log.Println(err)
 			return

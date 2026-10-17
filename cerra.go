@@ -2,7 +2,6 @@ package cerra
 
 import (
 	"context"
-	"errors"
 	"log"
 	"runtime"
 	"sync"
@@ -26,7 +25,7 @@ type Queue struct {
 	maxWorkerNum int
 	handleFuncs  []func(context.Context, *Task) error
 
-	activeWorkers uint32
+	activeWorkers atomic.Uint32
 }
 
 func NewQueue(backend Backend, workers int) *Queue {
@@ -48,7 +47,9 @@ func (q *Queue) Enqueue(t *Task) error {
 
 func (q *Queue) UpdateMaxWorkerNum(num int) {
 	if num != 0 {
+		q.Lock()
 		q.maxWorkerNum = num
+		q.Unlock()
 		q.schedule()
 	}
 }
@@ -94,10 +95,8 @@ func (q *Queue) start() {
 				if err != nil {
 					select {
 					case <-q.quit:
-						if !errors.Is(err, ErrEmtpyQueue) {
-							close(tasks)
-							return
-						}
+						close(tasks)
+						return
 					case <-time.After(time.Second):
 					}
 				}
@@ -109,10 +108,8 @@ func (q *Queue) start() {
 
 				select {
 				case <-q.quit:
-					if !errors.Is(err, ErrEmtpyQueue) {
-						close(tasks)
-						return
-					}
+					close(tasks)
+					return
 				default:
 				}
 			}
@@ -123,7 +120,7 @@ func (q *Queue) start() {
 			return
 		}
 
-		atomic.AddUint32(&q.activeWorkers, 1)
+		q.activeWorkers.Add(1)
 		q.group.Run(func() {
 			q.runFunc(ctx, task)
 		})
@@ -134,7 +131,7 @@ func (q *Queue) schedule() {
 	q.Lock()
 	defer q.Unlock()
 
-	if int(atomic.LoadUint32(&q.activeWorkers)) >= q.maxWorkerNum {
+	if int(q.activeWorkers.Load()) >= q.maxWorkerNum {
 		return
 	}
 
@@ -147,12 +144,17 @@ func (q *Queue) schedule() {
 func (q *Queue) runFunc(ctx context.Context, t *Task) {
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer func() {
-		atomic.AddUint32(&q.activeWorkers, ^uint32(0))
+		q.activeWorkers.Add(^uint32(0))
 		q.schedule()
 		cancel()
 	}()
 
-	for _, f := range q.handleFuncs {
+	q.Lock()
+	handlers := make([]func(context.Context, *Task) error, len(q.handleFuncs))
+	copy(handlers, q.handleFuncs)
+	q.Unlock()
+
+	for _, f := range handlers {
 		if err := f(ctx, t); err != nil {
 			if t.RetryCount == 0 {
 				log.Printf("cerra task error: %v", err)
@@ -166,6 +168,7 @@ func (q *Queue) runFunc(ctx context.Context, t *Task) {
 					log.Printf("cerra task retry error: %v. retries: %v/%v", err, t.RetryCount, t.RetryLimit)
 				}
 			}
+			return
 		}
 	}
 }
