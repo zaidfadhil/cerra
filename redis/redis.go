@@ -24,7 +24,7 @@ type Options struct {
 	Group            string
 	Consumer         string
 
-	blockTime time.Duration
+	BlockTime time.Duration
 }
 
 var _ cerra.Backend = (*redisBackend)(nil)
@@ -94,12 +94,15 @@ func (b *redisBackend) Dequeue() (*cerra.Task, error) {
 		return nil, cerra.ErrInActiveQueue
 	}
 
-	task, ok := <-b.tasks
-	if !ok {
+	select {
+	case task, ok := <-b.tasks:
+		if !ok {
+			return nil, cerra.ErrInActiveQueue
+		}
+		return convertXMessageToTask(task), nil
+	case <-b.stop:
 		return nil, cerra.ErrInActiveQueue
 	}
-
-	return convertXMessageToTask(task), nil
 }
 
 func (b *redisBackend) Close() error {
@@ -117,7 +120,6 @@ func (b *redisBackend) Close() error {
 		case *redis.ClusterClient:
 			rediscon.Close()
 		}
-		close(b.tasks)
 	})
 	return nil
 }
@@ -151,7 +153,7 @@ func (b *redisBackend) fetch() {
 			Consumer: b.options.Consumer,
 			Streams:  []string{b.options.Stream, ">"},
 			Count:    1,
-			Block:    b.options.blockTime,
+			Block:    b.options.BlockTime,
 		}).Result()
 		if err != nil {
 
@@ -169,13 +171,6 @@ func (b *redisBackend) fetch() {
 					b.ack(ctx, message)
 				case <-b.stop:
 					log.Printf("requeue %v, %v", message.ID, message.Values)
-					err := b.rdb.XAdd(ctx, &redis.XAddArgs{
-						Stream: b.options.Stream,
-						Values: message.Values,
-					}).Err()
-					if err != nil {
-						log.Printf("error requeue the message: %v", err)
-					}
 					close(b.exit)
 					return
 				}
@@ -224,20 +219,44 @@ func defaultOptions(opts Options) Options {
 	if opts.Consumer == "" {
 		opts.Consumer = "cerra-consumer"
 	}
+	if opts.BlockTime <= 0 {
+		opts.BlockTime = 5 * time.Second
+	}
 	return opts
 }
 
-// TODO: convert this to struct
 func convertXMessageToTask(message redis.XMessage) *cerra.Task {
 	base, bitSize := 10, 64
-	timeout, _ := strconv.ParseInt(message.Values["timeout"].(string), base, bitSize)
-	retryCount, _ := strconv.ParseInt(message.Values["retry_count"].(string), base, bitSize)
-	retryLimit, _ := strconv.ParseInt(message.Values["retry_limit"].(string), base, bitSize)
+
+	timeout := parseIntField(message.Values, "timeout", base, bitSize)
+	retryCount := parseIntField(message.Values, "retry_count", base, bitSize)
+	retryLimit := parseIntField(message.Values, "retry_limit", base, bitSize)
+
 	return &cerra.Task{
-		ID:         message.Values["id"].(string),
-		Payload:    []byte(message.Values["payload"].(string)),
+		ID:         stringField(message.Values, "id"),
+		Payload:    []byte(stringField(message.Values, "payload")),
 		Timeout:    time.Duration(timeout),
 		RetryCount: int(retryCount),
 		RetryLimit: int(retryLimit),
 	}
+}
+
+func stringField(m map[string]any, key string) string {
+	v, ok := m[key].(string)
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+func parseIntField(m map[string]any, key string, base, bitSize int) int64 {
+	s, ok := m[key].(string)
+	if !ok {
+		return 0
+	}
+	v, err := strconv.ParseInt(s, base, bitSize)
+	if err != nil {
+		return 0
+	}
+	return v
 }
