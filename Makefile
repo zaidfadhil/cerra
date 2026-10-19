@@ -56,13 +56,11 @@ release:
 		if git rev-parse "$$mod/$(VERSION)" >/dev/null 2>&1; then echo "Tag $$mod/$(VERSION) already exists"; exit 1; fi; \
 	done
 	@echo "Bumping submodule go.mod cerra dependency to $(VERSION)..."
-	@MODS=$$(find . -name "go.mod" -exec grep -l "github.com/zaidfadhil/cerra v" {} \; 2>/dev/null); \
-	if [ -n "$$MODS" ]; then \
-		for f in $$MODS; do \
-			echo "  updating $$f"; \
-			sed -i.bak "s|github.com/zaidfadhil/cerra v.*|github.com/zaidfadhil/cerra $(VERSION)|" "$$f" && rm -f "$$f.bak"; \
-		done; \
-	else \
+	@find . -name "go.mod" -exec grep -l "github.com/zaidfadhil/cerra v" {} \; 2>/dev/null | while read -r f; do \
+		echo "  updating $$f"; \
+		sed -i.bak "s|github.com/zaidfadhil/cerra v.*|github.com/zaidfadhil/cerra $(VERSION)|" "$$f" && rm -f "$$f.bak"; \
+	done; \
+	if [ -z "$$(find . -name "go.mod" -exec grep -l "github.com/zaidfadhil/cerra v" {} \; 2>/dev/null)" ]; then \
 		echo "  no submodule go.mod requires bumping"; \
 	fi
 	@echo "Running go mod tidy..."
