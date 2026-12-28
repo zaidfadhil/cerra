@@ -1,3 +1,3 @@
 module github.com/zaidfadhil/cerra
 
-go 1.24
+go 1.27
