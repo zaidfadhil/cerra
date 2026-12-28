@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/redis/go-redis/v9 v9.24.1
-	github.com/zaidfadhil/cerra v0.1.8
+	github.com/zaidfadhil/cerra v0.1.9
 )
 
 require (
