@@ -141,8 +141,15 @@ func (q *Queue) schedule() {
 	}
 }
 
+// runFunc executes handlers with a cooperative context timeout.
+// Tasks with a zero or negative Timeout fall back to DefaultTaskTimeout so a
+// zero-value Task struct does not immediately receive an expired context.
 func (q *Queue) runFunc(ctx context.Context, t *Task) {
-	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
+	timeout := t.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTaskTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer func() {
 		q.activeWorkers.Add(^uint32(0))
 		q.schedule()

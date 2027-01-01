@@ -74,6 +74,19 @@ func main() {
 }
 ```
 
+### Task Timeouts
+
+Tasks constructed with `cerra.NewTask` or `cerra.NewTaskWithID` default to `cerra.DefaultTaskTimeout` (60 seconds). You can customize it with `task.SetTimeout(duration)`:
+
+```go
+task := cerra.NewTask(data)
+task.SetTimeout(5 * time.Second)
+```
+
+If a task is enqueued directly as `&cerra.Task{Payload: data}` with a zero or negative `Timeout`, `Queue` falls back to `cerra.DefaultTaskTimeout` rather than passing an immediately expired context to handlers.
+
+Timeouts are cooperative: handlers should monitor `ctx.Done()` or pass `ctx` into downstream calls. Returning `ctx.Err()` flows through the queue's normal error and retry handling.
+
 ### More Backends
 
 to use Redis as a backend for the queues, just replace the in-memory backend with redis
