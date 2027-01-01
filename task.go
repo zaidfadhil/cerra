@@ -5,10 +5,14 @@ import (
 	"time"
 )
 
+// DefaultTaskTimeout is the timeout applied to tasks created with NewTask or
+// NewTaskWithID, and to tasks queued with a zero or negative Timeout.
+const DefaultTaskTimeout = 60 * time.Second
+
 type Task struct {
 	ID         string        `json:"id"`
 	Payload    []byte        `json:"payload"`
-	Timeout    time.Duration `json:"timeout"`
+	Timeout    time.Duration `json:"timeout"` // defaults to DefaultTaskTimeout when <= 0
 	RetryLimit int           `json:"retry_limit"`
 	RetryCount int           `json:"retry_count"`
 }
@@ -16,7 +20,7 @@ type Task struct {
 func NewTask(payload []byte) *Task {
 	return &Task{
 		Payload: payload,
-		Timeout: 60 * time.Second,
+		Timeout: DefaultTaskTimeout,
 	}
 }
 
@@ -24,7 +28,7 @@ func NewTaskWithID(id string, payload []byte) *Task {
 	return &Task{
 		ID:      id,
 		Payload: payload,
-		Timeout: 60 * time.Second,
+		Timeout: DefaultTaskTimeout,
 	}
 }
 
@@ -38,6 +42,8 @@ func (t *Task) SetRetryLimit(limit int) {
 	}
 }
 
+// SetTimeout sets the cooperative execution timeout for the task.
+// Values <= 0 fall back to DefaultTaskTimeout when executed.
 func (t *Task) SetTimeout(timeout time.Duration) {
 	t.Timeout = timeout
 }
